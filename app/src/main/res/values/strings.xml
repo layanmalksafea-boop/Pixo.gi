@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pixo GI</string>
+    <string name="home_title">مرحباً بك في Pixo GI</string>
+    <string name="home_loading">جارٍ تجهيز الاستوديو…</string>
+    <string name="home_error_title">تعذر تحميل الاستوديو</string>
+    <string name="home_retry">إعادة المحاولة</string>
+    <string name="home_ready_message">استوديوك جاهز. لديك %1$d مشروع محفوظ.</string>
+</resources>

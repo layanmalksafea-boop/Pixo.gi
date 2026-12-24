@@ -62,7 +62,10 @@ jobs:
           fi
           mkdir -p dist
           cp "${apk_path}" dist/Pixo_GI-debug.apk
-          sha256sum dist/Pixo_GI-debug.apk > dist/SHA256SUMS.txt
+          (
+            cd dist
+            sha256sum Pixo_GI-debug.apk > SHA256SUMS.txt
+          )
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

@@ -3,51 +3,51 @@ package com.aistudio.aivideocreator.vdxqtr.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import android.app.Application
 import com.aistudio.aivideocreator.vdxqtr.R
+import com.aistudio.aivideocreator.vdxqtr.data.repository.PixoProject
+import com.aistudio.aivideocreator.vdxqtr.data.repository.PixoProjectRepository
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-data class HomeSummary(
-    val projectCount: Int,
-)
-
 sealed interface HomeUiState {
     data object Loading : HomeUiState
     data class Error(val message: String) : HomeUiState
-    data class Success(val summary: HomeSummary) : HomeUiState
+    data class Success(val projects: List<PixoProject>) : HomeUiState
 }
 
-private fun interface HomeRepository {
-    suspend fun loadSummary(): HomeSummary
-}
-
-private class DefaultHomeRepository : HomeRepository {
-    override suspend fun loadSummary(): HomeSummary = HomeSummary(projectCount = 0)
-}
-
-class HomeViewModel : ViewModel() {
-    private val repository: HomeRepository = DefaultHomeRepository()
+class HomeViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = PixoProjectRepository(application)
     private val mutableUiState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
     val uiState = mutableUiState.asStateFlow()
 
@@ -63,11 +63,45 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             mutableUiState.value = HomeUiState.Loading
             try {
-                mutableUiState.value = HomeUiState.Success(repository.loadSummary())
+                mutableUiState.value = HomeUiState.Success(repository.listProjects())
             } catch (exception: IOException) {
                 mutableUiState.value = HomeUiState.Error(
                     exception.message ?: "حدث خطأ أثناء تحميل بيانات الاستوديو.",
                 )
+            }
+        }
+    }
+
+    fun saveProject(
+        id: String?,
+        title: String,
+        prompt: String,
+        aspectRatio: String,
+        tier: String,
+    ): Boolean {
+        if (title.trim().isEmpty() || prompt.trim().isEmpty()) {
+            mutableUiState.value = HomeUiState.Error("أدخل عنواناً ووصفاً للمشروع.")
+            return false
+        }
+        return try {
+            repository.saveProject(id, title, prompt, aspectRatio, tier)
+            load()
+            true
+        } catch (exception: IOException) {
+            mutableUiState.value = HomeUiState.Error(
+                exception.message ?: "تعذر حفظ المشروع.",
+            )
+            false
+        }
+    }
+
+    fun deleteProject(projectId: String) {
+        viewModelScope.launch {
+            try {
+                repository.deleteProject(projectId)
+                mutableUiState.value = HomeUiState.Success(repository.listProjects())
+            } catch (exception: IOException) {
+                mutableUiState.value = HomeUiState.Error("تعذر حذف المشروع.")
             }
         }
     }
@@ -108,14 +142,10 @@ fun HomeScreen(
                 }
 
                 is HomeUiState.Success -> {
-                    HomeMessageCard(
-                        title = stringResource(R.string.home_title),
-                        message = stringResource(
-                            R.string.home_ready_message,
-                            state.summary.projectCount,
-                        ),
-                        actionLabel = null,
-                        onAction = null,
+                    StudioWorkspace(
+                        projects = state.projects,
+                        onSave = viewModel::saveProject,
+                        onDelete = viewModel::deleteProject,
                     )
                 }
             }
@@ -140,6 +170,144 @@ private fun HomeMessageCard(
             if (actionLabel != null && onAction != null) {
                 Button(onClick = onAction) {
                     Text(actionLabel)
+                }
+
+                @Composable
+                private fun StudioWorkspace(
+                    projects: List<PixoProject>,
+                    onSave: (String?, String, String, String, String) -> Boolean,
+                    onDelete: (String) -> Unit,
+                ) {
+                    var editingId by remember { mutableStateOf<String?>(null) }
+                    var title by remember { mutableStateOf("") }
+                    var prompt by remember { mutableStateOf("") }
+                    var aspectRatio by remember { mutableStateOf("9:16") }
+                    var tier by remember { mutableStateOf("Fast") }
+                    var statusMessage by remember { mutableStateOf("") }
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item {
+                            Text(
+                                text = "استوديو Pixo GI",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "أنشئ مشروعاً واحفظه محلياً على هذا الجهاز.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                            )
+                        }
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = title,
+                                        onValueChange = { title = it },
+                                        label = { Text("عنوان المشروع") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                    )
+                                    OutlinedTextField(
+                                        value = prompt,
+                                        onValueChange = { prompt = it },
+                                        label = { Text("الوصف الإبداعي") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 4,
+                                    )
+                                    Text("الأبعاد", style = MaterialTheme.typography.labelLarge)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf("9:16", "16:9", "1:1", "21:9").forEach { option ->
+                                            AssistChip(
+                                                onClick = { aspectRatio = option },
+                                                label = { Text(option) },
+                                            )
+                                        }
+                                    }
+                                    Text("مستوى GI", style = MaterialTheme.typography.labelLarge)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf("Fast", "Pro", "Ultra").forEach { option ->
+                                            AssistChip(
+                                                onClick = { tier = option },
+                                                label = { Text(option) },
+                                            )
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val saved = onSave(editingId, title, prompt, aspectRatio, tier)
+                                            statusMessage =
+                                                if (saved) "تم حفظ المشروع محلياً." else "تعذر حفظ المشروع."
+                                            if (saved) {
+                                                title = ""
+                                                prompt = ""
+                                                editingId = null
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(if (editingId == null) "حفظ المشروع" else "تحديث المشروع")
+                                    }
+                                    if (statusMessage.isNotEmpty()) {
+                                        Text(statusMessage, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Text(
+                                text = "المشاريع المحفوظة (${projects.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (projects.isEmpty()) {
+                            item {
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "لا توجد مشاريع محفوظة بعد.",
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            items(projects, key = PixoProject::id) { project ->
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(project.title, fontWeight = FontWeight.Bold)
+                                        Text(project.prompt)
+                                        Text(
+                                            "${project.aspectRatio} · GI ${project.tier}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = {
+                                                editingId = project.id
+                                                title = project.title
+                                                prompt = project.prompt
+                                                aspectRatio = project.aspectRatio
+                                                tier = project.tier
+                                            }) {
+                                                Text("فتح")
+                                            }
+                                            Button(onClick = { onDelete(project.id) }) {
+                                                Text("حذف")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
